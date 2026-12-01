@@ -25,13 +25,13 @@ crs_laea <- 'PROJCRS["WGS84_/_Lambert_Azim_Mozambique",BASEGEOGCRS["unknown",DAT
 # 1. Clean EA shapefile 
 
 # Check that geometry valid
-ea <- ea_shp_census |>
-  mutate(AES = as.character(AES)) |>
+ea <- ea_shp_census %>%
+  mutate(AES = as.character(AES)) %>%
   st_make_valid()
 
 # Look for duplicate EA codes
 cat("EAs in shapefile:", nrow(ea), "| unique AES:", n_distinct(ea$AES), "\n")
-dup_aes <- ea |> st_drop_geometry() |> count(AES) |> filter(n > 1)
+dup_aes <- ea %>% st_drop_geometry() %>% count(AES) %>% filter(n > 1)
 cat("Duplicated AES:", nrow(dup_aes), "\n")
 
 # No dupilcates
@@ -50,12 +50,12 @@ ea_exposure <- function(r, polys, name) {
   )
 }
 
-flood_ea <- imap(floods, ~ ea_exposure(.x, ea, .y)) |>
+flood_ea <- imap(floods, ~ ea_exposure(.x, ea, .y)) %>%
   reduce(left_join, by = "AES")
 
 # Recode NAs as 0 --> the extent of the flood rasters does not cover all of Mozambique
 # and NAs represent non-flooded areas 
-flood_ea <- flood_ea |>
+flood_ea <- flood_ea %>%
   mutate(across(starts_with("flood_"), ~ replace_na(.x, 0)))
 
 # Take a look
@@ -67,23 +67,23 @@ buffers_km <- c(1, 5, 10, 20)
 ea_laea <- st_transform(ea, crs_laea)
 
 buffer_exposure <- function(k) {
-  buf <- ea_laea |> st_buffer(k * 1000) |> st_transform(crs(floods$ana))
+  buf <- ea_laea %>% st_buffer(k * 1000) %>% st_transform(crs(floods$ana))
   imap(floods, function(r, name) {
     m <- exact_extract(r, buf, "max", progress = FALSE)
     tibble(AES = buf$AES,
            !!sprintf("flood_any_%s_b%dkm", name, k) := as.integer(m > 0))
-  }) |> reduce(left_join, by = "AES")
+  }) %>% reduce(left_join, by = "AES")
 }
 
-flood_buf <- map(buffers_km, buffer_exposure) |> reduce(left_join, by = "AES")
+flood_buf <- map(buffers_km, buffer_exposure) %>% reduce(left_join, by = "AES")
 
 # Again recoding NAs as 0. NA means no flood in this case 
-flood_buf <- flood_buf |>
+flood_buf <- flood_buf %>%
   mutate(across(starts_with("flood_"), ~ replace_na(.x, 0)))
 
 # 4. Combine + "any of three floods" versions
-flood_all <- flood_ea |>
-  left_join(flood_buf, by = "AES") |>
+flood_all <- flood_ea %>%
+  left_join(flood_buf, by = "AES") %>%
   mutate(flood_any_all = pmax(flood_any_ana, flood_any_dumako, flood_any_gombe))
 
 for (k in buffers_km) {
@@ -94,7 +94,7 @@ for (k in buffers_km) {
 }
 
 # 5. Match with census 
-census_hh <- census_hh |> mutate(AES = as.character(AES))
+census_hh <- census_hh %>% mutate(AES = as.character(AES))
 
 only_shp    <- anti_join(flood_all, distinct(census_hh, AES), by = "AES")
 only_census <- anti_join(distinct(census_hh, AES), flood_all, by = "AES")
@@ -105,12 +105,24 @@ cat("EAs in shapefile but not census:", nrow(only_shp),
 # The 1056 are likely just unpopulated areas and not so much of a concern
 # The 430 EAs from the household census file represent about 0.6% of the sample
 
-census_flood <- census_hh |> left_join(flood_all, by = "AES")
+census_flood <- census_hh %>% left_join(flood_all, by = "AES")
 
-anti_join(census_hh, ea_shp_census, by = "AES") |> count(nchar(AES))
+anti_join(census_hh, ea_shp_census, by = "AES") %>% count(nchar(AES))
+
+# Drop observations with missing values in flood exposure (onl 0.6% of households)
+census_flood <- census_flood %>%
+  filter(!is.na(flood_any_ana))
+
+# Check the data - get number of EAs flooded per district
+census_flood %>%
+  filter(flood_any_ana == 1) %>%
+  distinct(AES, provincia, Distrito) %>%
+  count(provincia, Distrito, name = "n_flooded_EAs", sort = TRUE) %>%
+  as_tibble() %>%
+  print(n = Inf)
+
+# Looks good - districts are coastal or along Zambezi river
 
 # Save 
 write_rds(flood_all,    "./Data/Output/flood_exposure_EA.rds")
 write_rds(census_flood, "./Data/Output/census_hh_flood.rds")
-write_csv(only_shp,     "./Data/Output/check_EA_only_in_shapefile.csv")
-write_csv(only_census,  "./Data/Output/check_EA_only_in_census.csv")
