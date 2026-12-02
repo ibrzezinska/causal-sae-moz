@@ -123,6 +123,20 @@ census_flood %>%
 
 # Looks good - districts are coastal or along Zambezi river
 
+# 6. District lookup: dist_id -> district / province names (used for plot labels in 07)
+dist_lookup <- census_hh %>%
+  as.data.frame() %>%
+  mutate(dist_id = substr(AES, 1, 4)) %>%          # PPDD: province + district code
+  distinct(dist_id, dist_name = Distrito, prov_name = provincia)
+
+# Each dist_id should map to exactly one name
+dup_ids <- dist_lookup %>% count(dist_id) %>% filter(n > 1)
+cat("District codes:", n_distinct(dist_lookup$dist_id),
+    "| codes with >1 name:", nrow(dup_ids), "\n")
+stopifnot(nrow(dup_ids) == 0)
+
+
 # Save 
 write_rds(flood_all,    "./Data/Output/flood_exposure_EA.rds")
 write_rds(census_flood, "./Data/Output/census_hh_flood.rds")
+write_rds(dist_lookup, "./Data/Output/district_lookup.rds")
